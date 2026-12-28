@@ -1,0 +1,7 @@
+SPORTLY V3 — Bêta 01
+1. Dans GitHub, dépôt Arthur-performance-2027, branche Main, créer le dossier sportly-test et y déposer tous les fichiers de cette archive. Ne pas remplacer index.html à la racine.
+2. Après publication Pages, ouvrir https://gameurdu89-cell.github.io/Arthur-performance-2027/sportly-test/ dans Safari.
+3. Partager > Sur l’écran d’accueil. Ouvrir en ligne une première fois.
+4. Tester les cinq rubriques, la sauvegarde après fermeture, puis le mode avion.
+Données bêta isolées des autres versions. Migration V2 non vérifiée. Strava, IA et prix en direct non connectés.
+Tests Node : rendu HTML des six écrans, 53 semaines sans doublon, doublement des quantités. Navigateur bloqué dans l’environnement de test.
