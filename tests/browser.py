@@ -1,0 +1,111 @@
+"""Depuis la racine du dépôt, avec le serveur de test sur 8320."""
+from pathlib import Path
+from playwright.sync_api import sync_playwright
+import json
+import shutil
+
+url='http://127.0.0.1:8320/v3/'
+with sync_playwright() as pw:
+ b=pw.chromium.launch(executable_path=shutil.which("chromium"))
+ ctx=b.new_context(viewport={'width':390,'height':844},has_touch=True,is_mobile=True,timezone_id="Europe/Paris",locale="fr-FR")
+ p=ctx.new_page()
+ p.set_default_timeout(6000)
+ def wait(expr):
+  for i in range(120):
+   if p.evaluate(expr):return
+   p.wait_for_timeout(50)
+  raise AssertionError(expr)
+ errors=[]
+ dialogs=[]
+ p.on('pageerror',lambda e:errors.append(str(e)))
+ p.on('dialog',lambda d:(dialogs.append(d.message),d.accept()))
+ ev=p.evaluate
+ p.add_init_script("""localStorage.setItem('sportly-v3-beta01',JSON.stringify({settings:{intro:false,sound:true,volume:.35},weight:[{date:'2025-03-01',value:92}],logs:{'2025-03-02':{type:'Course',km:6,min:36,elev:0,hr:0,notes:"<test>"}},menus:{'2025-03-03':Array.from({length:14},(_,i)=>i)},locks:{'2025-03-03':{0:true}},awards:{Course0:'2025-03-02'}}))""")
+ p.goto(url)
+ p.wait_for_selector('.hero')
+ wait('offlineReady')
+ assert ev('currentWeight()===92&&state.awards.Course0==="2025-03-02"&&state.menus["2025-03-03"][13]===13&&!blocked')
+ print('Migration OK • recettes, semaines',ev(Path('tests/checks.js').read_text()))
+ for width in [320,375,390,430,1024]:
+  p.set_viewport_size(dict(width=width,height=844))
+  for t in ['home','plan','food','shop','stats','settings']:
+   ev('go("'+t+'")')
+   assert ev('document.body.scrollWidth')<=width,(width,t)
+ p.set_viewport_size(dict(width=390,height=844))
+ p.locator('input[step="250"]').fill("500")
+ p.locator('input[step="250"]').blur()
+ def click(name):p.get_by_role('button',name=name,exact=True).first.click()
+ click("Accueil")
+ click("+ 250 ml")
+ click("+ 250 ml")
+ click("Retirer 250 ml")
+ click("+ 250 ml")
+ assert ev("state.water[today]===500&&state.waterCelebrated[today]&&document.querySelectorAll('.water-party').length===1")
+ click('Planning')
+ p.locator('input[type=file]').set_input_files(dict(name='test.gpx',mimeType='application/gpx+xml',buffer=b'<gpx><trkseg><trkpt lat="48" lon="2"><time>2027-01-01T10:00:00Z</time></trkpt><trkpt lat="48.01" lon="2"><time>2027-01-01T10:07:00Z</time></trkpt></trkseg></gpx>'))
+ wait("document.querySelector('[name=km]').value==='1.11'")
+ p.locator('[name=type]').select_option('Course')
+ p.locator('[name=notes]').fill('essai <sport>')
+ click('Enregistrer')
+ assert ev("state.logs[today].elev===null&&state.logs[today].min===7")
+ click("+ Séance")
+ p.locator("[name=type]").select_option("Vélo")
+ p.locator("[name=km]").fill("30")
+ p.locator("[name=min]").fill("72")
+ click("Enregistrer")
+ assert ev("allLogs().length===3&&allLogs().at(-1)[1].km===30")
+ click("Repas")
+ ev("lockMeal(1);lockMeal(0)")
+ old=ev('meals(today).map(r=>r.id)')
+ click('Renouveler la semaine')
+ new=ev('meals(today).map(r=>r.id)')
+ assert old[:2]==new[:2] and set(old[2:]).isdisjoint(new[2:])
+ click('J’ai mangé ce repas')
+ assert ev('Object.values(state.food).length===1')
+ click('Courses')
+ p.locator('input[placeholder="Produit et quantité"]').fill('Sel')
+ click('Ajouter')
+ assert ev("state.extras[week][0].name==='Sel'")
+ p.locator('.item input[type=checkbox]').first.check()
+ assert ev("Object.keys(state.checks[week]).length===1")
+ click('Progrès')
+ p.locator('input[name=value]').fill('91.5')
+ click('Ajouter')
+ p.locator('input[name=photo]').set_input_files('v3/icon-192.png')
+ click('Ajouter une photo')
+ wait('state.photos.length===1')
+ click('Réglages')
+ p.locator("input[type=file]").first.set_input_files(dict(name="profil.json",mimeType="application/json",buffer=json.dumps(dict(age=33,height=177,bike="Test")).encode()))
+ wait("state.profile.age===33")
+ with p.expect_download() as a:click('Exporter JSON')
+ data=a.value.path().read_bytes()
+ assert json.loads(data)['photos'][0]['url'].startswith('data:image/jpeg;base64,')
+ ev('state.weight=[]')
+ def restore(payload):
+  p.locator('input[type=file]').last.set_input_files(dict(name='test.json',mimeType='application/json',buffer=payload))
+ restore(b'{}')
+ p.wait_for_timeout(150)
+ assert 'invalide' in dialogs[-1] and ev('state.weight.length===0')
+ restore(data)
+ p.wait_for_selector('.hero')
+ assert ev('currentWeight()===91.5&&!blocked')
+ print('Navigation, hydratation, import, repas, courses, photo, export et restauration OK')
+ ctx.set_offline(True)
+ p.reload()
+ p.wait_for_selector('.hero')
+ assert ev("state.water[today]===500&&state.photos.length===1&&currentWeight()===91.5&&!navigator.onLine")
+ ev('loadReader()')
+ assert ev('typeof new ZXingBrowser.BrowserMultiFormatOneDReader().decode')=='function'
+ assert ev(Path('tests/barcode.js').read_text())=='4006381333931'
+ assert ev('''async()=>{const a=new AudioContext(),r=await fetch('intro.mp3');const buf=await a.decodeAudioData(await r.arrayBuffer());await a.close();return buf.duration>13}''')
+ click('Réglages')
+ ev("""window.scenes=[];new MutationObserver(records=>{for(let r of records)for(let n of r.addedNodes)if(n.classList?.contains('shot')||n.classList?.contains('finish')||n.classList?.contains('greeting'))scenes.push([n.dataset.id||n.className,performance.now()])}).observe(document.body,{subtree:true,childList:true})""")
+ click('Tester l’intro')
+ p.wait_for_selector('.shot')
+ p.wait_for_selector('#intro',state='detached',timeout=17000)
+ scenes=ev('scenes')
+ assert len(scenes)==22 and len(set(x[0] for x in scenes))==22 and all(i%2==int(x[0])%2 for i,x in enumerate(scenes[:20]))
+ assert scenes[21][1]-scenes[20][1]>=1480 and ev('performance.now()')-scenes[21][1]>=2000
+ print("Hors ligne, décodeur, audio et animation OK")
+ assert not errors,errors
+ b.close()
